@@ -5,6 +5,97 @@ const sha=bytes=>crypto.createHash("sha256").update(bytes).digest("hex");
 function fixture(){const blobs=new Map();const assets=["ffmpeg","ffprobe","chromium"].map(id=>{const bytes=zlib.gzipSync(Buffer.from("verified "+id));const url="https://assets.invalid/"+id;blobs.set(url,bytes);return{id,url,sha256:sha(bytes),maxBytes:bytes.length,format:"gzip",executable:id+"/"+id,license:"test-only",source:"https://source.invalid/fixed"};});return{manifest:{schemaVersion:1,revision:"test-only",node:{minimumMajor:22,supply:"desirecore-managed-path"},targets:{"linux-x64":{assets}}},fetch:async url=>new Response(blobs.get(url)),blobs,platform:"linux",arch:"x64"};}
 test("owner data root wins over standalone argv and environment",()=>{assert.equal(dataRoot(["--data-dir","/ignored"],{APP_DATA_DIR:"/owner",FABLECUT_DATA_DIR:"/old"}),path.resolve("/owner"));assert.throws(()=>dataRoot([],{}),/owned data root/);});
 test("native cache publishes only after all archive hashes match, then detects changed bytes",async()=>{const home=fs.mkdtempSync(path.join(os.tmpdir(),"ve-runtime-")),opts=fixture();try{const runtime=await setupRuntime(home,opts);assert.equal(fs.readFileSync(runtime.ffmpeg,"utf8"),"verified ffmpeg");assert.equal(runtime.receipt.target,"linux-x64");assert.equal((await setupRuntime(home,opts)).root,runtime.root);fs.writeFileSync(runtime.chrome,"changed");assert.throws(()=>checkedRuntime(home,opts),/content changed/);}finally{fs.rmSync(home,{recursive:true,force:true});}});
+test("unchanged launches reuse the receipt, setup and release changes force a full check", async t => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "ve-reuse-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const opts = fixture();
+  const initial = await setupRuntime(home, opts);
+  const total = initial.receipt.files.reduce((n, file) => n + file.size, 0);
+  assert.equal(initial.verification.hashedBytes, total);
+  const file = initial.root + ".verified-v1.json";
+  const index = JSON.parse(fs.readFileSync(file, "utf8"));
+  const uncached = index.keys.filter(key => !key).length;
+  const normal = () => checkedRuntime(home, opts).verification;
+  assert.equal(normal().hashedFiles, uncached);
+  assert.equal((await setupRuntime(home, opts)).verification.hashedBytes, total);
+  fs.unlinkSync(file);
+  assert.equal(normal().hashedBytes, total);
+  fs.writeFileSync(file, "{");
+  assert.equal(normal().hashedBytes, total);
+  fs.writeFileSync(file, JSON.stringify({ ...index, checksum: "wrong" }));
+  assert.equal(normal().hashedBytes, total);
+  const receipt = path.join(initial.root, "receipt.json");
+  fs.appendFileSync(receipt, "\n");
+  assert.equal(normal().hashedBytes, total);
+  const old = process.env.DESIRECORE_APP_RELEASE_DIGEST;
+  try {
+    process.env.DESIRECORE_APP_RELEASE_DIGEST = sha("next release");
+    assert.equal(normal().hashedBytes, total);
+    assert.equal(normal().hashedFiles, uncached);
+  } finally {
+    if (old === undefined) delete process.env.DESIRECORE_APP_RELEASE_DIGEST;
+    else process.env.DESIRECORE_APP_RELEASE_DIGEST = old;
+  }
+  fs.unlinkSync(file);
+  fs.mkdirSync(file);
+  assert.equal(normal().hashedBytes, total);
+  assert.equal(normal().hashedBytes, total);
+});
+
+test("setup in a fixed release primes the first managed launch", async t => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "ve-installed-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(home, "desirecore", "licenses"), { recursive: true });
+  for (const file of ["package.json", "desirecore/runtime-resolver.js", "desirecore/runtime-integrity.js", "desirecore/licenses/COPYING.GPLv3"])
+    fs.copyFileSync(path.join(__dirname, "..", file), path.join(home, file));
+  const releaseDigest = sha("fixed release");
+  const manifest = path.join(home, "app-release.json");
+  fs.writeFileSync(manifest, JSON.stringify({ releaseDigest }));
+  const installed = require(path.join(home, "desirecore/runtime-resolver.js"));
+  const opts = fixture();
+  const old = process.env.DESIRECORE_APP_RELEASE_DIGEST;
+  try {
+    delete process.env.DESIRECORE_APP_RELEASE_DIGEST;
+    const prepared = await installed.setupRuntime(home, opts);
+    const keys = JSON.parse(fs.readFileSync(prepared.root + ".verified-v1.json")).keys;
+    process.env.DESIRECORE_APP_RELEASE_DIGEST = releaseDigest;
+    assert.equal(installed.checkedRuntime(home, opts).verification.hashedFiles, keys.filter(k => !k).length);
+    delete process.env.DESIRECORE_APP_RELEASE_DIGEST;
+    fs.writeFileSync(manifest, "{");
+    assert.equal(installed.checkedRuntime(home, opts).verification.hashedBytes, prepared.verification.hashedBytes);
+  } finally {
+    if (old === undefined) delete process.env.DESIRECORE_APP_RELEASE_DIGEST;
+    else process.env.DESIRECORE_APP_RELEASE_DIGEST = old;
+  }
+});
+
+test("a changed file alone is rehashed, including same-size writes with restored mtime", async t => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "ve-changes-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const opts = fixture();
+  const { root, chrome, ffmpeg } = await setupRuntime(home, opts);
+  const verify = () => checkedRuntime(home, opts);
+  const index = root + ".verified-v1.json";
+  const fixedTime = 1700000000;
+  fs.utimesSync(chrome, fixedTime, fixedTime);
+  const touched = verify();
+  const cold = JSON.parse(fs.readFileSync(index)).keys;
+  const others = touched.receipt.files.filter((f, i) => path.join(root, f.path) !== chrome && !cold[i]);
+  assert.equal(touched.verification.hashedFiles, 1 + others.length);
+  assert.equal(touched.verification.hashedBytes, fs.statSync(chrome).size + others.reduce((n, f) => n + f.size, 0));
+  const lastGood = fs.readFileSync(index, "utf8");
+  const before = fs.readFileSync(chrome);
+  await new Promise(resolve => setTimeout(resolve, 20));
+  fs.writeFileSync(chrome, Buffer.alloc(before.length, 1));
+  fs.utimesSync(chrome, fixedTime, fixedTime);
+  assert.throws(verify, /content changed/);
+  assert.equal(fs.readFileSync(index, "utf8"), lastGood);
+  fs.writeFileSync(chrome, before);
+  verify();
+  fs.unlinkSync(ffmpeg);
+  assert.throws(verify, /content changed/);
+});
+
 test("Windows can reattach after Chromium writes a debug log while still verifying the native files", async t => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "ve-runtime-log-"));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
