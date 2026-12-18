@@ -28,11 +28,15 @@ Verify the current instance and original completed job, download its returned ex
 
 FFmpeg/ffprobe 来自维护者 ffmpeg-static 的固定发布，按各目标的实际 README 和 LICENSE 记录版本与 source；同一发布 tag 不假设全平台同一 FFmpeg 版本。其 GPL 许可独立于编辑器 MIT。Chrome for Testing 使用 Google 官方固定版本 headless-shell archive，保留 `ABOUT` 与完整 `LICENSE.headless_shell` 第三方声明；CfT 元数据没有发布 SHA-256，因此清单里的 SHA 必须来自对对应固定 URL 完整原字节的核验，不能把 MD5/CRC 当作 SHA。
 
-准备位置为 `<data-root>/runtime/video-editing-<asset-revision>`。当前固定资产使用简短缓存修订 `r2`，各档 URL、版本、完整 SHA 和许可保持不变。Windows Chromium 的模块定位与 ICU 初始化仍受 MAX_PATH 限制；名字空间化只能解决进程创建，不能解除其内部限制。准备和启动会先检查完整浏览器及 ICU 路径的 UTF-16 长度，超过上游限制时明确失败，准备不会创建目录、锁或发起下载。新修订通过正常 setup 生成新的完整回执；旧修订缓存保留，不能把旧回执复制到新目录。下载只写此根下的独占暂存区；逐档核 SHA 后解压，保存清单、完整许可和全部展开文件的 SHA 回执，成功才原子公布缓存。每次启动核对当前固定清单、目标及全部展开文件；准备失败不留下可启动的半份缓存。锁记录真实 PID，结果未知或旧锁须先检查，不自动接管活 owner。
+准备位置为 `<data-root>/runtime/video-editing-<asset-revision>`。当前固定资产使用简短缓存修订 `r2`，各档 URL、版本、完整 SHA 和许可保持不变。Windows Chromium 的模块定位与 ICU 初始化仍受 MAX_PATH 限制；名字空间化只能解决进程创建，不能解除其内部限制。准备和启动会先检查完整浏览器及 ICU 路径的 UTF-16 长度，超过上游限制时明确失败，准备不会创建目录、锁或发起下载。新修订通过正常 setup 生成新的完整回执；旧修订缓存保留，不能把旧回执复制到新目录。下载只写此根下的独占暂存区；逐档核 SHA 后解压，保存清单、完整许可和全部展开文件的 SHA 回执，成功才原子公布缓存。准备失败不留下可启动的半份缓存。锁记录真实 PID，结果未知或旧锁须先检查，不自动接管活 owner。
+
+首次准备或再次运行 setup 时全量核验展开文件。之后启动仍核对固定资产清单、目标、实际文件列表和链接目标，并逐个检查常规文件的设备、文件标识、大小、模式、链接数、创建时间、修改时间和状态变更时间。只有元数据匹配最近一次校验的独立文件才复用回执中的 SHA-256。身份不明、状态变更时间精度不足或多硬链接的文件每次重算。内容与原回执不符时拒绝启动，修改时间相同也不能单独证明文件未变。
+
+成功后在运行目录旁原子写入可丢弃的 `video-editing-<asset-revision>.verified-v1.json`，只保存文件指纹和与应用版本、托管发布摘要、原始回执绑定的校验值。版本或回执变化、索引缺失或损坏时全量重算，索引不可写时保留已完成的验证结果，下次继续核验。该优化依赖应用数据目录和本地文件系统元数据可信，不能防止有权伪造本地回执或索引的攻击者。如需主动全量复查，使用相同数据根重新执行 setup。
 
 macOS/Linux ZIP 解压使用系统 `unzip`，Windows 使用系统 `tar.exe`；缺少时明确失败，应用不安装系统工具。Linux headless shell 还依赖官方 Chrome 所需的系统图形/字体库；真实发行环境应按系统包管理器满足这些依赖及浏览器 sandbox 前提。CI 的 native dependency fixture 仅核固定资产、版本及无头文档：Linux 一次性探测为适配 runner AppArmor 使用 `--no-sandbox`，明确记录 `appExportVerified:false`、`productionSandboxVerified:false`，不算生产导出或原生 GUI 验收，也不改变应用的生产启动参数。应用不自动运行 sudo、关闭系统权限或改变系统 sandbox。Node 本身保留平台运行时随附的完整许可。
 
-Windows Chromium 的子进程可能在运行时向浏览器可执行文件同目录追加 `debug.log`，例如网络 TLS 握手失败后。校验时把该目录内未登记在原回执中的单链接常规 `debug.log` 视作运行诊断。原回执登记的文件仍逐个比对 SHA，其他新增文件或该位置的目录、链接继续触发完整性错误。
+Windows Chromium 的子进程可能在运行时向浏览器可执行文件同目录追加 `debug.log`，例如网络 TLS 握手失败后。校验时把该目录内未登记在原回执中的单链接常规 `debug.log` 视作运行诊断。原回执登记的文件仍按下述规则验证，其他新增文件或该位置的目录、链接继续触发完整性错误。
 
 ## 材料和数据归属
 

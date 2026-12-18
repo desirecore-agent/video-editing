@@ -35,37 +35,21 @@ function assertRuntimePaths(root,target,key) {
  const icu=path.win32.join(path.win32.dirname(chrome),"icudtl.dat");
  if(Math.max(chrome.length,icu.length)>=260)throw Error("Windows browser runtime path exceeds Chromium's startup limit; choose a shorter application data root before preparing dependencies");
 }
-function fileRecord(root,relative) {
- const file=path.join(root,relative), stat=fs.lstatSync(file);
- if(stat.isSymbolicLink())return{path:relative,link:fs.readlinkSync(file)};
- if(!stat.isFile())throw Error("Expected runtime file: "+relative);
- return{path:relative,size:stat.size,sha256:digest(fs.readFileSync(file))};
-}
-function collectFiles(root,relative="",out=[],browserLog) {
- for(const name of fs.readdirSync(path.join(root,relative)).sort()){
- const p=relative?relative+"/"+name:name;if(p==="receipt.json")continue;
- const stat=fs.lstatSync(path.join(root,p));
- if(p===browserLog){
-  if(!stat.isFile()||stat.nlink!==1)throw Error("Runtime cache content changed: Chromium diagnostic is not a regular standalone file");
-  continue;
- }
- if(stat.isDirectory()&&!stat.isSymbolicLink())collectFiles(root,p,out,browserLog);else out.push(fileRecord(root,p));
- }return out;
-}
+const { collectFiles, verifyFiles } = require("./runtime-integrity");
 function checkedRuntime(home,options={}) {
  const {key,manifest,target}=assetsFor(options.platform,options.arch,options.manifest), root=runtimeRoot(home,manifest);
  assertRuntimePaths(root,target,key);
- const receipt=JSON.parse(fs.readFileSync(path.join(root,"receipt.json"),"utf8"));
+ const receiptText=fs.readFileSync(path.join(root,"receipt.json"),"utf8"), receipt=JSON.parse(receiptText);
  if(receipt.manifestDigest!==digest(JSON.stringify(manifest))||receipt.target!==key)throw Error("Runtime receipt does not match the pinned manifest and target");
  // Windows Chromium children can append debug.log next to the executable after prepare.
- // A file listed in the original receipt is always hashed, including at this path.
+ // A file listed in the original receipt is always verified, including at this path.
  const logPath=key.startsWith("win32-")
   ? path.posix.join(path.posix.dirname(target.assets.find(a=>a.id==="chromium").executable),"debug.log")
   : undefined;
  const browserLog=logPath&&Array.isArray(receipt.files)&&!receipt.files.some(file=>file.path===logPath)?logPath:undefined;
- const actual=collectFiles(root,"",[],browserLog);if(JSON.stringify(actual)!==JSON.stringify(receipt.files))throw Error("Runtime cache content changed; prepare a fresh verified runtime");
+ const verification=verifyFiles(root,receiptText,receipt.files,browserLog,options.forceVerify);
  const executable=name=>{const asset=target.assets.find(a=>a.id===name);const file=path.join(root,asset.executable);if(!fs.statSync(file).isFile())throw Error("Missing runtime executable: "+name);return file;};
- return{root,node:process.execPath,ffmpeg:executable("ffmpeg"),ffprobe:executable("ffprobe"),chrome:executable("chromium"),receipt};
+ return{root,node:process.execPath,ffmpeg:executable("ffmpeg"),ffprobe:executable("ffprobe"),chrome:executable("chromium"),receipt,verification};
 }
 async function download(asset,file,fetchImpl=fetch) {
  const controller=new AbortController();let size=0;const hash=crypto.createHash("sha256");
@@ -96,7 +80,7 @@ async function setupRuntime(home,options={}) {
  const {key,manifest,target}=assetsFor(options.platform,options.arch,options.manifest),root=runtimeRoot(home,manifest),platform=key.slice(0,key.lastIndexOf("-"));
  assertRuntimePaths(root,target,key);
  fs.mkdirSync(path.dirname(root),{recursive:true,mode:0o700});
- if(fs.existsSync(root))return checkedRuntime(home,options);
+ if(fs.existsSync(root))return checkedRuntime(home,{...options,forceVerify:true});
  const lock=root+".prepare.lock";let fd;
  try{fd=fs.openSync(lock,"wx",0o600);fs.writeFileSync(fd,JSON.stringify({pid:process.pid,target:key,startedAt:new Date().toISOString()}));}catch(e){if(e.code==="EEXIST")throw Error("Runtime preparation already owned; inspect "+lock+" before retrying");throw e;}
  const stage=fs.mkdtempSync(root+".stage-"),archives=fs.mkdtempSync(root+".downloads-");
@@ -109,7 +93,7 @@ async function setupRuntime(home,options={}) {
  const receipt={schemaVersion:1,target:key,manifestDigest:digest(JSON.stringify(manifest)),preparedAt:new Date().toISOString(),files:collectFiles(stage)};
  fs.writeFileSync(path.join(stage,"receipt.json"),JSON.stringify(receipt,null,2)+"\n",{flag:"wx"});
  // Refuse to overwrite another completed prepare, even if it appeared after the lock was acquired.
- if(fs.existsSync(root))throw Error("Runtime destination appeared during preparation");fs.renameSync(stage,root);return checkedRuntime(home,options);
+ if(fs.existsSync(root))throw Error("Runtime destination appeared during preparation");fs.renameSync(stage,root);return checkedRuntime(home,{...options,forceVerify:true});
  }finally{fs.rmSync(stage,{recursive:true,force:true});fs.rmSync(archives,{recursive:true,force:true});if(fd!==undefined){fs.closeSync(fd);fs.unlinkSync(lock);}}
 }
 function applyRuntime(home,options={}) {

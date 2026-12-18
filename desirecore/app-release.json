@@ -135,8 +135,8 @@
     },
     {
       "path": "desirecore/RUNTIME.md",
-      "sha256": "d9a83edcd0463c72615a22bf42420d90c810e09025e5700a5ff64b9f74287c77",
-      "size": 17789,
+      "sha256": "b384c52191b43c59da342f89733c84487b30e3454a9f7872ffea830fe14f8dee",
+      "size": 18817,
       "role": "documentation"
     },
     {
@@ -182,6 +182,12 @@
       "role": "runtime"
     },
     {
+      "path": "desirecore/runtime-integrity.js",
+      "sha256": "8ce6fc84bd06ec740a28291983a9551110d20f420dc367abbba6b44017f76bdf",
+      "size": 5699,
+      "role": "runtime"
+    },
+    {
       "path": "desirecore/runtime-provenance.json",
       "sha256": "b5c5032c999329dfdc8d1bef0fca374ea53aa01945e6fd28785b5cc6b09f7c93",
       "size": 12669,
@@ -189,8 +195,8 @@
     },
     {
       "path": "desirecore/runtime-resolver.js",
-      "sha256": "fe69e4a6e316fa3e9a59e5fc4c46b2d8f27ea4a5c8336bcd2f76851ac82e5216",
-      "size": 9975,
+      "sha256": "998182a02838ddafa978682522aa88cccd78dce75e8d7b21fb6e37a35d36f5c6",
+      "size": 9162,
       "role": "runtime"
     },
     {
@@ -826,7 +832,7 @@
   ],
   "source": {
     "kind": "worktree",
-    "sha256": "7b75190ae71fdf35b70100a7c4353b0eb09b146f9086271edb0f7522cd9060e6"
+    "sha256": "ad28f15ac21156dcd443956b02a00cdb750c29b31a957988cba2431d7de7dfc1"
   },
   "supportedPlatforms": [
     "darwin",
@@ -859,5 +865,5 @@
     "restoreInstructionsPath": "desirecore/RUNTIME.md"
   },
   "instructionsPath": "desirecore/RUNTIME.md",
-  "releaseDigest": "6642508bbe8ba3fe1ec128b4989396f1457339c76b79a94a0d49ea2600890e3c"
+  "releaseDigest": "4fd03895ec527908d4719668effcedd2f0a7def4b8b5cfb04bfb81a767219dac"
 }
